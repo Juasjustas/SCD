@@ -21,9 +21,6 @@ header{padding:28px 0 18px;display:flex;flex-wrap:wrap;gap:16px 32px;align-items
 h1{font-size:clamp(26px,3.6vw,44px);line-height:1.08;margin:0;font-weight:800;text-wrap:balance;max-width:20ch}
 .meta{color:var(--muted);font-size:15px;margin-top:6px}
 .meta b{color:var(--ink)}
-.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border-radius:12px;padding:10px;box-shadow:0 1px 0 rgba(0,0,0,.08)}
-.ctl span{font-weight:700;font-size:14px;padding:0 6px;white-space:nowrap}
-.ctl input{font:inherit;font-size:16px;padding:9px 12px;border:2px solid #d3cfc7;border-radius:8px;width:200px}
 button,.btn{font:inherit;font-size:14px;font-weight:700;min-height:44px;padding:0 14px;border-radius:8px;border:2px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 button.ghost,.btn.ghost{background:none;color:var(--ink)}
 button:focus-visible,.btn:focus-visible{outline:3px solid #e5352b;outline-offset:2px}
@@ -65,7 +62,7 @@ td.t{font-variant-numeric:tabular-nums;white-space:nowrap}
 .arrow{color:var(--muted)}
 .scroll{overflow-x:auto}
 footer{padding:40px 0;color:var(--muted);font-size:14px}
-@media(max-width:600px){:root{--g:46px}.ctl input{width:100%}.row{height:62px}.fig{width:26px}.ring{width:20px;height:20px;margin:-10px 0 0 -10px}table{font-size:13px}}
+@media(max-width:600px){:root{--g:46px}.row{height:62px}.fig{width:26px}.ring{width:20px;height:20px;margin:-10px 0 0 -10px}table{font-size:13px}}
 @media (prefers-reduced-motion:reduce){.fig{transition:none}}
 </style>
 </head>
@@ -75,11 +72,6 @@ footer{padding:40px 0;color:var(--muted);font-size:14px}
     <div>
       <h1 id="q">Ar savižudiškumas visada yra patologiškas?</h1>
       <div class="meta" id="meta">Kraunama…</div>
-    </div>
-    <div class="ctl" id="ctl" role="group" aria-label="Pristatymo etapas" hidden>
-      <span id="stageNow">Etapas 1</span>
-      <input id="stageLabel" type="text" placeholder="Naujo etapo pavadinimas" maxlength="60">
-      <button id="nextStage">Kitas etapas</button>
     </div>
   </header>
 
@@ -92,8 +84,8 @@ footer{padding:40px 0;color:var(--muted);font-size:14px}
   <div class="tl" id="tl"><svg id="tlsvg"></svg></div>
 
   <h2>Visi judesiai</h2>
-  <p class="sub">Kiekvienas žingsnis su laiku ir etapu. <button class="ghost" id="csv" style="min-height:36px;margin-left:8px">Atsisiųsti CSV</button></p>
-  <div class="scroll"><table><thead><tr><th>Laikas</th><th>Dalyvis</th><th>Iš</th><th>Į</th><th>Etapas</th></tr></thead><tbody id="log"></tbody></table></div>
+  <p class="sub">Kiekvienas žingsnis su laiku. <button class="ghost" id="csv" style="min-height:36px;margin-left:8px">Atsisiųsti CSV</button></p>
+  <div class="scroll"><table><thead><tr><th>Laikas</th><th>Dalyvis</th><th>Iš</th><th>Į</th></tr></thead><tbody id="log"></tbody></table></div>
   <footer>Duomenys atnaujinami automatiškai kas kelias sekundes.</footer>
 </div>
 
@@ -112,8 +104,7 @@ function render() {
   const people = Object.values(S.participants).sort((a, b) => a.joined - b.joined);
   const byP = {}; for (const m of S.moves) (byP[m.pid] ||= []).push(m);
   $("q").textContent = CONFIG.QUESTION;
-  $("meta").innerHTML = `<b>${people.length}</b> dalyv. · <b>${S.moves.length}</b> judesių · dabar: <b>${esc(S.stage.label)}</b>`;
-  $("stageNow").textContent = "Etapas " + S.stage.n;
+  $("meta").innerHTML = `<b>${people.length}</b> dalyv. · <b>${S.moves.length}</b> judesių`;
 
   // lanes + labels
   $("lanes").innerHTML = Array.from({ length: n + 1 }, (_, i) => `<div class="tape" style="left:${i === 0 ? .4 : i === n ? 99.6 : i / n * 100}%"></div>`).join("")
@@ -143,8 +134,8 @@ function render() {
     const from = last[m.pid]; last[m.pid] = m;
     if (focus && focus !== m.pid) return "";
     return `<tr><td class="t">${hhmm(m.t, 1)}</td><td><span class="who">${AV.svg(p.avatar)}${esc(p.name)}</span></td>`
-      + `<td>${from ? esc(lanes[from.lane]) : '<span class="arrow">— atėjo</span>'}</td><td><b>${esc(lanes[m.lane])}</b></td><td>${esc(m.stageLabel || "")}</td></tr>`;
-  }).join("") || `<tr><td colspan="5">Judesių dar nėra.</td></tr>`;
+      + `<td>${from ? esc(lanes[from.lane]) : '<span class="arrow">— atėjo</span>'}</td><td><b>${esc(lanes[m.lane])}</b></td></tr>`;
+  }).join("") || `<tr><td colspan="4">Judesių dar nėra.</td></tr>`;
 
   drawTimeline();
 }
@@ -155,7 +146,7 @@ function drawTimeline() {
   const heads = (W - g) / n < 210 ? CONFIG.SHORT : lanes;
   const moves = S.moves;
   if (!moves.length) { svg.setAttribute("height", 120); svg.innerHTML = `<text x="${W / 2}" y="64" fill="#fff" text-anchor="middle" font-weight="700" font-size="15">Laiko juosta atsiras po pirmo judesio</text>`; return; }
-  const t0 = Math.min(moves[0].t, ...S.stages.map(s => s.t).filter(t => t >= moves[0].t - 60000));
+  const t0 = moves[0].t;
   const t1 = Math.max(S.now, moves[moves.length - 1].t);
   const pxPerMin = 46, top = 30, H = Math.max(420, top + (t1 - t0) / 60000 * pxPerMin + 50);
   const y = t => top + (t - t0) / 60000 * pxPerMin;
@@ -168,8 +159,6 @@ function drawTimeline() {
   const step = (t1 - t0) > 40 * 60000 ? 5 : 1;
   const start = Math.ceil(t0 / 60000 / step) * step * 60000;
   for (let t = start; t <= t1; t += step * 60000) out += `<text x="${g - 8}" y="${y(t) + 4}" fill="#cfcac2" font-size="11" text-anchor="end">${hhmm(t)}</text><line x1="${g}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="#fff" stroke-opacity=".05"/>`;
-  // stage markers
-  for (const s of S.stages) if (s.t >= t0 && s.t <= t1) out += `<line x1="0" x2="${W}" y1="${y(s.t)}" y2="${y(s.t)}" stroke="#f2c230" stroke-dasharray="6 5" stroke-width="1.5"/><text x="${g + 6}" y="${y(s.t) - 6}" fill="#f2c230" font-size="12" font-weight="700">${esc(s.label)}</text>`;
   // paths
   const byP = {}; for (const m of moves) (byP[m.pid] ||= []).push(m);
   for (const [pid, ms] of Object.entries(byP)) {
@@ -186,25 +175,14 @@ function drawTimeline() {
 }
 
 $("people").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; focus = focus === b.dataset.id ? null : b.dataset.id; render(); });
-// Stage controls only for the presenter: open results.html?raktas=<ADMIN_KEY from Code.gs>
-const key = new URLSearchParams(location.search).get("raktas");
-const local = ["localhost", "127.0.0.1"].includes(location.hostname) || /^192\.168\./.test(location.hostname);
-$("ctl").hidden = !(key || local);
-$("nextStage").addEventListener("click", async () => {
-  const n = (S?.stage.n || 1) + 1;
-  try {
-    await API.post({ action: "stage", key, n, label: $("stageLabel").value.trim() || "Etapas " + n });
-    $("stageLabel").value = ""; load();
-  } catch (e) { $("meta").textContent = e.code === "key" ? "Neteisingas raktas — etapas nepakeistas." : "Nepavyko pakeisti etapo."; }
-});
 $("csv").addEventListener("click", () => {
   if (!S) return;
   const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["Laikas", "Dalyvis", "Pozicija", "x", "Etapas", "Etapo pavadinimas"].join(",")];
+  const lines = [["Laikas", "Dalyvis", "Pozicija", "x"].join(",")];
   for (const m of S.moves) {
     const d = new Date(m.t), p = S.participants[m.pid];
     const t = d.toLocaleDateString("lt-LT") + " " + d.toLocaleTimeString("lt-LT");
-    lines.push([t, p ? p.name : m.pid, CONFIG.LANES[m.lane], m.x, m.stage, m.stageLabel].map(q).join(","));
+    lines.push([t, p ? p.name : m.pid, CONFIG.LANES[m.lane], m.x].map(q).join(","));
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
@@ -216,7 +194,7 @@ async function load() {
   try {
     const j = await API.get({ action: "state" });
     j.moves.sort((a, b) => a.t - b.t);   // moves queued offline can arrive late
-    const s = [j.moves.length, Object.keys(j.participants).length, Object.values(j.participants).map(p => p.name + AV.col(p.avatar) + p.avatar.hat).join(), j.stage.n, j.stage.label].join("|");
+    const s = [j.moves.length, Object.keys(j.participants).length, Object.values(j.participants).map(p => p.name + AV.col(p.avatar) + p.avatar.hat).join()].join("|");
     const minuteTick = Math.floor(j.now / 60000) !== Math.floor((S?.now || 0) / 60000);
     S = j;
     if (s !== sig) { sig = s; render(); } else if (minuteTick) drawTimeline();
