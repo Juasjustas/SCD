@@ -7,7 +7,10 @@
  *
  * Sheets it writes:
  *   Judesiai  — one row per move (this is the full history)
- *   Dalyviai  — one row per participant, with where they stand now
+ *   Dalyviai  — one row per participant (where they stand now = their latest move)
+ *
+ * Saving takes no lock: appendRow adds each move atomically, so 20 phones can save at once
+ * instead of waiting in line.
  */
 
 // Must match LANES in config.js
@@ -16,6 +19,7 @@ const LANES = ["Visiškai nesutinku", "Nesutinku", "Labiau nesutinku negu sutink
 
 // Columns 5–6 ("Etapas") are kept so older rows still line up; the presentation has one stage.
 const H_MOVES = ["Laikas", "Vardas", "Pozicija", "x", "Etapas", "Etapo pavadinimas", "Dalyvio ID", "Judesio ID", "t_ms"];
+// Columns 6–7 ("Dabar stovi", "x") are no longer filled: the latest move says where someone stands.
 const H_PEOPLE = ["Dalyvio ID", "Vardas", "Spalva", "Kepurė", "Prisijungė", "Dabar stovi", "x", "joined_ms"];
 const STAGE = [1, "Pradžia"];
 const TEST_PREFIX = "loadtest-";   // ids used by the load test; only these can be wiped remotely
@@ -41,12 +45,13 @@ const str = (v, n) => String(v == null ? "" : v).slice(0, n).trim();
 const laneOf = x => Math.min(LANES.length - 1, Math.max(0, Math.floor(x * LANES.length)));
 const cache = () => CacheService.getScriptCache();
 
-function readPeople() {
-  const o = {};
+function readPeople(moves) {
+  const o = {}, at = {};
+  moves.forEach(m => { if (!at[m.pid] || m.t >= at[m.pid].t) at[m.pid] = m; });
   rows("Dalyviai").forEach(r => {
     if (!r[0]) return;
     o[r[0]] = { id: r[0], name: r[1], avatar: { color: r[2], hat: r[3] },
-      joined: Number(r[7]) || 0, x: r[6] === "" ? null : Number(r[6]) };
+      joined: Number(r[7]) || 0, x: at[r[0]] ? at[r[0]].x : null };
   });
   return o;
 }
@@ -59,26 +64,21 @@ function doGet(e) {
   const a = (e.parameter.action || "state");
   if (a === "me") {
     const id = str(e.parameter.id, 64);
-    return out({ ok: true, me: readPeople()[id] || null, moves: id ? readMoves(id) : [] });
+    const moves = id ? readMoves(id) : [];
+    return out({ ok: true, me: readPeople(moves)[id] || null, moves });
   }
-  return out({ ok: true, now: Date.now(), participants: readPeople(), moves: readMoves() });
+  const moves = readMoves();
+  return out({ ok: true, now: Date.now(), participants: readPeople(moves), moves });
 }
 
 function doPost(e) {
   let b;
   try { b = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: "bad json" }); }
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(25000)) return out({ ok: false, error: "busy" });
-  try {
-    if (b.action === "join") return out(join(b));
-    if (b.action === "moves") return out(saveMoves(b.id, Array.isArray(b.moves) ? b.moves.slice(0, 100) : []));
-    if (b.action === "move") return out(saveMoves(b.id, [b]));   // phones still running the older page
-    if (b.action === "cleartest") return out(clearTest());
-    return out({ ok: false, error: "unknown action" });
-  } finally {
-    SpreadsheetApp.flush();   // make sure the next request sees these rows before the lock is released
-    lock.releaseLock();
-  }
+  if (b.action === "join") return out(join(b));
+  if (b.action === "moves") return out(saveMoves(b.id, Array.isArray(b.moves) ? b.moves.slice(0, 100) : []));
+  if (b.action === "move") return out(saveMoves(b.id, [b]));   // phones still running the older page
+  if (b.action === "cleartest") return out(clearTest());
+  return out({ ok: false, error: "unknown action" });
 }
 
 function findRow(sh, id) {
@@ -86,16 +86,13 @@ function findRow(sh, id) {
   return f ? f.getRow() : 0;
 }
 
-// Where a participant's row is, remembered so a move doesn't have to search the sheet.
+// A participant's name, remembered so a move doesn't have to search the sheet.
 function person(id) {
-  const sh = sheet("Dalyviai"), c = cache().get("p" + id);
-  if (c) {
-    const p = JSON.parse(c);
-    if (sh.getRange(p.row, 1).getValue() === id) return p;   // rows were not moved or deleted
-  }
-  const row = findRow(sh, id);
+  const c = cache().get("p" + id);
+  if (c) return JSON.parse(c);
+  const sh = sheet("Dalyviai"), row = findRow(sh, id);
   if (!row) return null;
-  const p = { row, name: sh.getRange(row, 2).getValue() };
+  const p = { name: sh.getRange(row, 2).getValue() };
   cache().put("p" + id, JSON.stringify(p), HOURS6);
   return p;
 }
@@ -104,17 +101,15 @@ function join(b) {
   const id = str(b.id, 64); if (!id) return { ok: false, error: "id" };
   const a = b.avatar || {}, sh = sheet("Dalyviai");
   const vals = [str(b.name, 24) || "Dalyvis", str(a.color, 16), str(a.hat, 16)];
-  let row = findRow(sh, id);
+  const row = findRow(sh, id);
   if (row) sh.getRange(row, 2, 1, 3).setValues([vals]);
-  else {
-    row = sh.getLastRow() + 1;
-    sh.getRange(row, 1, 1, 8).setValues([[id, ...vals, new Date(), "", "", Date.now()]]);
-  }
-  cache().put("p" + id, JSON.stringify({ row, name: vals[0] }), HOURS6);
+  else sh.appendRow([id, ...vals, new Date(), "", "", Date.now()]);
+  cache().put("p" + id, JSON.stringify({ name: vals[0] }), HOURS6);
   return { ok: true };
 }
 
-// Saves one or more moves of one participant with a single write.
+// Saves one or more moves of one participant. Each row goes in with appendRow, which is atomic,
+// so saves from different phones never need to wait for each other.
 function saveMoves(rawId, list) {
   const id = str(rawId, 64), p = id && person(id);
   if (!p) return { ok: false, error: "unknown participant" };
@@ -131,19 +126,11 @@ function saveMoves(rawId, list) {
     const hit = cache().getAll(mids.map(m => "m" + m));
     ms = ms.filter(m => !m.mid || !hit["m" + m.mid]);
   }
-  const mv = sheet("Judesiai"), last = mv.getLastRow();
-  if (ms.length && last > 1) {   // the cache can forget; also check the most recent rows
-    const n = Math.min(200, last - 1);
-    const recent = new Set(mv.getRange(last - n + 1, 8, n, 1).getValues().map(r => r[0]));
-    ms = ms.filter(m => !m.mid || !recent.has(m.mid));
-  }
   if (!ms.length) return { ok: true, saved: 0 };
 
+  const mv = sheet("Judesiai");
   ms.sort((a, b) => a.t - b.t);
-  mv.getRange(last + 1, 1, ms.length, H_MOVES.length).setValues(ms.map(m =>
-    [new Date(m.t), p.name, LANES[laneOf(m.x)], m.x, ...STAGE, id, m.mid, m.t]));
-  const end = ms[ms.length - 1];
-  sheet("Dalyviai").getRange(p.row, 6, 1, 2).setValues([[LANES[laneOf(end.x)], end.x]]);
+  ms.forEach(m => mv.appendRow([new Date(m.t), p.name, LANES[laneOf(m.x)], m.x, ...STAGE, id, m.mid, m.t]));
   const put = {}; ms.forEach(m => { if (m.mid) put["m" + m.mid] = "1"; });
   cache().putAll(put, HOURS6);
   return { ok: true, saved: ms.length };
@@ -151,6 +138,8 @@ function saveMoves(rawId, list) {
 
 // Removes the load test's participants and moves (ids starting with TEST_PREFIX), nothing else.
 function clearTest() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) return { ok: false, error: "busy" };
   let removed = 0;
   [["Judesiai", 6], ["Dalyviai", 0]].forEach(([name, col]) => {
     const sh = sheet(name), v = sh.getDataRange().getValues();
@@ -160,5 +149,6 @@ function clearTest() {
       sh.deleteRows(top + 1, r - top + 1); removed += r - top + 1; r = top;
     }
   });
+  lock.releaseLock();
   return { ok: true, removed };
 }
