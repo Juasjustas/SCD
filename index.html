@@ -186,17 +186,31 @@ function record(v) {
   ls.set(K.q, q); moveCount++; ls.set(K.n, moveCount);
   status(); flush();
 }
-let flushing = false;
+let flushing = false, batchOK = true;
 async function flush() {
   if (flushing || !me) return; flushing = true;
+  let rejoined = false;
   try {
     let q = ls.get(K.q, []);
     while (q.length) {
-      try { await API.post({ action: "move", id: me.id, ...q[0] }); }
-      catch (e) { if (e.code === "unknown participant") { await join(true); continue; } throw e; }
-      lastSaved = q[0].t; q = ls.get(K.q, []).slice(1); ls.set(K.q, q);
+      const batch = q.slice(0, 50);   // everything that piled up goes in one request
+      try { await send(batch); }
+      catch (e) {
+        if (e.code === "unknown participant" && !rejoined) { rejoined = true; await join(true); continue; }
+        throw e;
+      }
+      lastSaved = batch[batch.length - 1].t;
+      const done = new Set(batch.map(m => m.mid));
+      q = ls.get(K.q, []).filter(m => !done.has(m.mid)); ls.set(K.q, q);
     }
   } catch {} finally { flushing = false; status(); }
+}
+async function send(batch) {
+  if (batchOK) {
+    try { return await API.post({ action: "moves", id: me.id, moves: batch }); }
+    catch (e) { if (e.code !== "unknown action") throw e; batchOK = false; }   // older Sheet script
+  }
+  for (const m of batch) await API.post({ action: "move", id: me.id, ...m });
 }
 function status() {
   const pending = ls.get(K.q, []).length;

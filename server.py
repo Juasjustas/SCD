@@ -166,28 +166,34 @@ class H(BaseHTTPRequestHandler):
                 }
                 save()
                 return self.send(200, {"ok": True, "me": state["participants"][pid]})
-            if p == "/api/move":
+            if p in ("/api/move", "/api/moves"):
                 pid = clean_str(b.get("id"), 64)
-                mid = clean_str(b.get("mid"), 64)
                 me = state["participants"].get(pid)
                 if not me:
-                    return self.send(404, {"error": "unknown participant"})
-                if any(m.get("mid") == mid for m in state["moves"][-500:] if m["pid"] == pid):
-                    return self.send(200, {"ok": True, "dup": True})
-                try:
-                    x = max(0.0, min(1.0, float(b.get("x"))))
-                except (TypeError, ValueError):
-                    return self.send(400, {"error": "x"})
-                st = now_ms()
-                ct = b.get("t")
-                # client time is kept when a move was queued offline, but never in the future
-                t = int(ct) if isinstance(ct, (int, float)) and st - 6 * 3600_000 < ct <= st else st
-                m = {"mid": mid, "pid": pid, "x": x, "lane": lane_of(x), "t": t, "serverT": st,
-                     "stage": state["stage"]["n"], "stageLabel": state["stage"]["label"]}
-                state["moves"].append(m)
-                me["x"] = x
+                    return self.send(200, {"ok": False, "error": "unknown participant"})
+                batch = b.get("moves") if p == "/api/moves" else [b]
+                if not isinstance(batch, list):
+                    return self.send(200, {"ok": False, "error": "moves"})
+                known = {m.get("mid") for m in state["moves"][-2000:] if m["pid"] == pid}
+                saved = 0
+                for mv in batch[:100]:
+                    mid = clean_str(mv.get("mid"), 64)
+                    if mid and mid in known:
+                        continue
+                    try:
+                        x = max(0.0, min(1.0, float(mv.get("x"))))
+                    except (TypeError, ValueError):
+                        continue
+                    st = now_ms()
+                    ct = mv.get("t")
+                    # client time is kept when a move was queued offline, but never in the future
+                    t = int(ct) if isinstance(ct, (int, float)) and st - 6 * 3600_000 < ct <= st else st
+                    state["moves"].append({"mid": mid, "pid": pid, "x": x, "lane": lane_of(x), "t": t, "serverT": st})
+                    known.add(mid)
+                    me["x"] = x
+                    saved += 1
                 save()
-                return self.send(200, {"ok": True, "move": m})
+                return self.send(200, {"ok": True, "saved": saved})
             if p == "/api/stage":
                 n = int(b.get("n") or 1)
                 label = clean_str(b.get("label"), 60) or f"Etapas {n}"
