@@ -163,3 +163,21 @@ function clearTest() {
   lock.releaseLock();
   return { ok: true, removed };
 }
+
+// Run this once from the Apps Script editor (choose clearAll at the top, press Run) to empty
+// both tabs before the seminar. It keeps the header rows. It cannot be called from the website.
+function clearAll() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(28000);
+  try {
+    const ids = [];
+    ["Judesiai", "Dalyviai"].forEach(name => {
+      const sh = sheet(name), last = sh.getLastRow();
+      if (name === "Dalyviai" && last > 1) sh.getRange(2, 1, last - 1, 1).getValues().forEach(r => r[0] && ids.push("p" + r[0]));
+      if (last > 1) sh.deleteRows(2, last - 1);
+    });
+    // forget remembered names, so a phone from before rejoins instead of saving moves for nobody
+    for (let i = 0; i < ids.length; i += 500) cache().removeAll(ids.slice(i, i + 500));
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+}

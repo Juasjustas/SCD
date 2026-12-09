@@ -110,7 +110,7 @@ let lastSaved = null;
 /* ---------- builder ---------- */
 function drawBuilder() {
   $("preview").innerHTML = AV.svg(draft);
-  $("sw-color").innerHTML = AV.colors.map(c => `<button type="button" style="background:${c}" aria-label="spalva ${c}" aria-pressed="${draft.color === c}" data-v="${c}"></button>`).join("");
+  $("sw-color").innerHTML = AV.colors.map(c => `<button type="button" style="background:${AV.bg({ color: c })}" aria-label="spalva ${c}" aria-pressed="${draft.color === c}" data-v="${c}"></button>`).join("");
   $("sw-hat").innerHTML = AV.hats.map(h => `<button type="button" aria-pressed="${draft.hat === h}" data-v="${h}">${h}</button>`).join("");
   nameChanged();
 }

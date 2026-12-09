@@ -21,6 +21,11 @@ header{padding:28px 0 18px;display:flex;flex-wrap:wrap;gap:16px 32px;align-items
 h1{font-size:clamp(26px,3.6vw,44px);line-height:1.08;margin:0;font-weight:800;text-wrap:balance;max-width:20ch}
 .meta{color:var(--muted);font-size:15px;margin-top:6px}
 .meta b{color:var(--ink)}
+.live{margin-left:6px;white-space:nowrap}
+.live::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#4cc47a;margin-right:6px;vertical-align:1px;animation:pulse 2s infinite}
+.live.off::before{background:#e5352b;animation:none}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.live::before{animation:none}}
 button,.btn{font:inherit;font-size:14px;font-weight:700;min-height:44px;padding:0 14px;border-radius:8px;border:2px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 button.ghost,.btn.ghost{background:none;color:var(--ink)}
 button:focus-visible,.btn:focus-visible{outline:3px solid #e5352b;outline-offset:2px}
@@ -71,7 +76,7 @@ footer{padding:40px 0;color:var(--muted);font-size:14px}
   <header>
     <div>
       <h1 id="q">Ar savižudiškumas visada yra patologiškas?</h1>
-      <div class="meta" id="meta">Kraunama…</div>
+      <div class="meta"><span id="meta">Kraunama…</span> <span class="live" id="live"></span></div>
     </div>
   </header>
 
@@ -86,7 +91,7 @@ footer{padding:40px 0;color:var(--muted);font-size:14px}
   <h2>Visi judesiai</h2>
   <p class="sub">Kiekvienas žingsnis su laiku. <button class="ghost" id="csv" style="min-height:36px;margin-left:8px">Atsisiųsti CSV</button></p>
   <div class="scroll"><table><thead><tr><th>Laikas</th><th>Dalyvis</th><th>Iš</th><th>Į</th></tr></thead><tbody id="log"></tbody></table></div>
-  <footer>Duomenys atnaujinami automatiškai kas kelias sekundes.</footer>
+  <footer>Duomenys atnaujinami automatiškai kas 3 sekundes.</footer>
 </div>
 
 <script src="config.js"></script>
@@ -98,6 +103,8 @@ const esc = AV.esc;
 let S = null, sig = "", focus = null;
 const hhmm = (t, s) => new Date(t).toLocaleTimeString("lt-LT", s ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
 const pos = x => x * 100;   // x is 0..1 across the lanes, same as the participant page
+
+const ringCol = a => { const [m, s] = AV.pair(a); return m === s ? m : `${m} ${s} ${m} ${s}`; };
 
 function render() {
   const lanes = CONFIG.LANES, n = lanes.length, mid = (n - 1) / 2;
@@ -113,7 +120,7 @@ function render() {
   // floor rows: dashed rings for earlier spots, the figure for the current one
   $("rows").innerHTML = people.length ? people.map(p => {
     const ms = byP[p.id] || [];
-    const past = ms.slice(0, -1).map(m => `<div class="ring" title="${hhmm(m.t, 1)}" style="left:${pos(m.x)}%;border-color:${AV.col(p.avatar)}"></div>`).join("");
+    const past = ms.slice(0, -1).map(m => `<div class="ring" title="${hhmm(m.t, 1)}" style="left:${pos(m.x)}%;border-color:${ringCol(p.avatar)}"></div>`).join("");
     const cur = p.x == null ? "" : `<div class="fig" style="left:${pos(p.x)}%">${AV.svg(p.avatar)}</div>`;
     return `<div class="row${focus && focus !== p.id ? " dim" : ""}"><div class="nm" title="${esc(p.name)}">${esc(p.name)}</div><div style="position:absolute;inset:0">${past}${cur}</div></div>`;
   }).join("") : `<div class="empty">Dar niekas neprisijungė. Atidaryk dalyvių puslapį telefone.</div>`;
@@ -125,7 +132,7 @@ function render() {
   $("counts").innerHTML = c.map(v => `<div>${v}<small>${Math.round(v / placed * 100)}%</small></div>`).join("");
 
   // people chips
-  $("people").innerHTML = people.map(p => `<button type="button" data-id="${esc(p.id)}" aria-pressed="${focus === p.id}"><i style="background:${AV.col(p.avatar)}"></i>${esc(p.name)}</button>`).join("");
+  $("people").innerHTML = people.map(p => `<button type="button" data-id="${esc(p.id)}" aria-pressed="${focus === p.id}"><i style="background:${AV.bg(p.avatar)}"></i>${esc(p.name)}</button>`).join("");
 
   // log
   const last = {};
@@ -146,29 +153,38 @@ function drawTimeline() {
   const heads = (W - g) / n < 210 ? CONFIG.SHORT : lanes;
   const moves = S.moves;
   if (!moves.length) { svg.setAttribute("height", 120); svg.innerHTML = `<text x="${W / 2}" y="64" fill="#fff" text-anchor="middle" font-weight="700" font-size="15">Laiko juosta atsiras po pirmo judesio</text>`; return; }
-  const t0 = moves[0].t;
-  const t1 = Math.max(S.now, moves[moves.length - 1].t);
-  const pxPerMin = 46, top = 30, H = Math.max(420, top + (t1 - t0) / 60000 * pxPerMin + 50);
-  const y = t => top + (t - t0) / 60000 * pxPerMin;
+  // minutes since the first person joined, 0–40 (the seminar); grows if it runs longer
+  const joins = Object.values(S.participants).map(p => p.joined).filter(t => t > 0 && t <= moves[0].t);
+  const t0 = Math.min(moves[0].t, ...joins), now = S.now;
+  const MIN = 60000, span = Math.max(CONFIG.MINUTES, Math.ceil((Math.max(now, moves[moves.length - 1].t) - t0) / MIN));
+  const t1 = Math.min(Math.max(now, moves[moves.length - 1].t), t0 + span * MIN);
+  const pxPerMin = W < 600 ? 16 : 20, top = 30, H = top + span * pxPerMin + 24;
+  const y = t => top + (t - t0) / MIN * pxPerMin;
   const X = x => g + (pos(x) / 100) * (W - g);
   svg.setAttribute("height", H); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   let out = "";
   for (let i = 0; i <= n; i++) { const lx = g + i / n * (W - g); out += `<line x1="${lx}" x2="${lx}" y1="0" y2="${H}" stroke="#f7f6f2" stroke-opacity=".55" stroke-width="2"/>`; }
   heads.forEach((l, i) => out += `<text x="${g + (i + .5) / n * (W - g)}" y="18" fill="${i === (n - 1) / 2 ? "#f2c230" : "#fff"}" fill-opacity=".85" font-size="${W < 600 ? 8 : 11}" font-weight="700" text-anchor="middle">${esc(l).toUpperCase()}</text>`);
-  // minute ticks
-  const step = (t1 - t0) > 40 * 60000 ? 5 : 1;
-  const start = Math.ceil(t0 / 60000 / step) * step * 60000;
-  for (let t = start; t <= t1; t += step * 60000) out += `<text x="${g - 8}" y="${y(t) + 4}" fill="#cfcac2" font-size="11" text-anchor="end">${hhmm(t)}</text><line x1="${g}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="#fff" stroke-opacity=".05"/>`;
+  // minute marks: a label every 5 minutes, a faint line every minute
+  for (let m = 0; m <= span; m++) {
+    const yy = y(t0 + m * MIN), big = m % 5 === 0;
+    out += `<line x1="${g}" x2="${W}" y1="${yy}" y2="${yy}" stroke="#fff" stroke-opacity="${big ? .14 : .04}"/>`;
+    if (big) out += `<text x="${g - 8}" y="${yy + 4}" fill="#cfcac2" font-size="11" text-anchor="end">${m} min</text>`;
+  }
+  // "now"
+  if (now <= t0 + span * MIN) out += `<line x1="${g}" x2="${W}" y1="${y(now)}" y2="${y(now)}" stroke="#f2c230" stroke-opacity=".7" stroke-dasharray="4 4"/><text x="${W - 6}" y="${y(now) - 5}" fill="#f2c230" font-size="11" font-weight="700" text-anchor="end">dabar</text>`;
   // paths
   const byP = {}; for (const m of moves) (byP[m.pid] ||= []).push(m);
   for (const [pid, ms] of Object.entries(byP)) {
     const p = S.participants[pid]; if (!p) continue;
-    const col = AV.col(p.avatar), dim = focus && focus !== pid;
+    const [col, col2] = AV.pair(p.avatar), dim = focus && focus !== pid, w = focus === pid ? 5 : 3;
     let d = `M${X(ms[0].x)} ${y(ms[0].t)}`;
     for (let i = 1; i < ms.length; i++) d += ` V${y(ms[i].t)} H${X(ms[i].x)}`;
     d += ` V${y(t1)}`;
-    out += `<g opacity="${dim ? .12 : 1}"><path d="${d}" fill="none" stroke="${esc(col)}" stroke-width="${focus === pid ? 5 : 3}" stroke-linejoin="round"/>`
-      + ms.map(m => `<circle cx="${X(m.x)}" cy="${y(m.t)}" r="5" fill="${esc(col)}" stroke="#1d1c1a" stroke-width="1.5"><title>${esc(p.name)} · ${hhmm(m.t, 1)} · ${esc(lanes[m.lane])}</title></circle>`).join("")
+    // two-colour people get a striped line: the second colour dashed over the first
+    out += `<g opacity="${dim ? .12 : 1}"><path d="${d}" fill="none" stroke="${esc(col)}" stroke-width="${w}" stroke-linejoin="round"/>`
+      + (col2 !== col ? `<path d="${d}" fill="none" stroke="${esc(col2)}" stroke-width="${w}" stroke-dasharray="9 9" stroke-linejoin="round"/>` : "")
+      + ms.map(m => `<circle cx="${X(m.x)}" cy="${y(m.t)}" r="5" fill="${esc(col)}" stroke="${col2 !== col ? esc(col2) : "#1d1c1a"}" stroke-width="${col2 !== col ? 2.5 : 1.5}"><title>${esc(p.name)} · ${hhmm(m.t, 1)} · ${esc(lanes[m.lane])}</title></circle>`).join("")
       + `<text x="${X(ms[ms.length - 1].x) + 7}" y="${y(t1) - 6}" fill="#fff" font-size="12" font-weight="700">${esc(p.name)}</text></g>`;
   }
   svg.innerHTML = out;
@@ -190,17 +206,26 @@ $("csv").addEventListener("click", () => {
 });
 const tlObs = new ResizeObserver(() => S && drawTimeline()); tlObs.observe($("tl"));
 
+// Asks for new data every 3 s; the next ask waits until the last answer is in, so a slow
+// answer never piles requests up. Also refreshes right away when the tab comes back into view.
+let timer = null, busy = false;
 async function load() {
+  clearTimeout(timer);
+  if (busy) return; busy = true;
   try {
-    const j = await API.get({ action: "state" });
+    const j = await API.get({ action: "state", _: Date.now() });   // _ keeps the browser from reusing an old answer
     j.moves.sort((a, b) => a.t - b.t);   // moves queued offline can arrive late
-    const s = [j.moves.length, Object.keys(j.participants).length, Object.values(j.participants).map(p => p.name + AV.col(p.avatar) + p.avatar.hat).join()].join("|");
-    const minuteTick = Math.floor(j.now / 60000) !== Math.floor((S?.now || 0) / 60000);
+    const lastMove = j.moves[j.moves.length - 1];
+    const s = [j.moves.length, lastMove ? lastMove.mid + lastMove.t : "", Object.keys(j.participants).length,
+      Object.values(j.participants).map(p => p.name + AV.col(p.avatar) + p.avatar.hat + p.x).join()].join("|");
     S = j;
-    if (s !== sig) { sig = s; render(); } else if (minuteTick) drawTimeline();
-  } catch { $("meta").textContent = "Nepavyksta pasiekti serverio…"; }
+    if (s !== sig) { sig = s; render(); } else drawTimeline();   // keep the "dabar" line moving
+    $("live").className = "live"; $("live").textContent = "gyvai · " + hhmm(Date.now(), 1);
+  } catch { $("live").className = "live off"; $("live").textContent = "nepavyksta pasiekti serverio, bandoma vėl…"; }
+  finally { busy = false; timer = setTimeout(load, CONFIG.SCRIPT_URL ? 3000 : 1500); }
 }
-load(); setInterval(load, CONFIG.SCRIPT_URL ? 4000 : 2000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+load();
 }
 </script>
 </body>

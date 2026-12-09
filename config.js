@@ -4,6 +4,8 @@ const CONFIG = {
   // Leave empty to use the local test server (python server.py).
   SCRIPT_URL: "https://script.google.com/macros/s/AKfycbyp_-sZLEu14w2sRA4cdlKdwEZF_p5mB9Q8mPpE9AET3h_7UPTZdc_iGpS0NyNQ8ZOX/exec",
   QUESTION: "Ar savižudiškumas visada yra patologiškas?",
+  // Length of the seminar in minutes: the results timeline runs from 0 to this (and grows if it runs over)
+  MINUTES: 40,
   // Must match LANES in apps-script/Code.gs and server.py
   LANES: ["Visiškai nesutinku", "Nesutinku", "Labiau nesutinku negu sutinku", "Neutralu",
           "Labiau sutinku negu nesutinku", "Sutinku", "Visiškai sutinku"],
