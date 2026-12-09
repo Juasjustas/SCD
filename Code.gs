@@ -9,8 +9,9 @@
  *   Judesiai  — one row per move (this is the full history)
  *   Dalyviai  — one row per participant (where they stand now = their latest move)
  *
- * Saving takes no lock: appendRow adds each move atomically, so 20 phones can save at once
- * instead of waiting in line.
+ * Saving holds the script lock only for the write itself (find the end, write, flush), so phones
+ * wait in line for a fraction of a second instead of for the whole save. Without that lock,
+ * two rows written at the same moment can land in the same place and one is lost.
  */
 
 // Must match LANES in config.js
@@ -81,6 +82,17 @@ function doPost(e) {
   return out({ ok: false, error: "unknown action" });
 }
 
+// The only place rows are added. Everything slow happens before this, outside the lock.
+function addRows(sh, values) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(28000)) return false;
+  try {
+    sh.getRange(sh.getLastRow() + 1, 1, values.length, values[0].length).setValues(values);
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  return true;
+}
+
 function findRow(sh, id) {
   const f = sh.getRange("A:A").createTextFinder(id).matchEntireCell(true).findNext();
   return f ? f.getRow() : 0;
@@ -103,13 +115,12 @@ function join(b) {
   const vals = [str(b.name, 24) || "Dalyvis", str(a.color, 16), str(a.hat, 16)];
   const row = findRow(sh, id);
   if (row) sh.getRange(row, 2, 1, 3).setValues([vals]);
-  else sh.appendRow([id, ...vals, new Date(), "", "", Date.now()]);
+  else if (!addRows(sh, [[id, ...vals, new Date(), "", "", Date.now()]])) return { ok: false, error: "busy" };
   cache().put("p" + id, JSON.stringify({ name: vals[0] }), HOURS6);
   return { ok: true };
 }
 
-// Saves one or more moves of one participant. Each row goes in with appendRow, which is atomic,
-// so saves from different phones never need to wait for each other.
+// Saves one or more moves of one participant with a single write.
 function saveMoves(rawId, list) {
   const id = str(rawId, 64), p = id && person(id);
   if (!p) return { ok: false, error: "unknown participant" };
@@ -128,9 +139,9 @@ function saveMoves(rawId, list) {
   }
   if (!ms.length) return { ok: true, saved: 0 };
 
-  const mv = sheet("Judesiai");
   ms.sort((a, b) => a.t - b.t);
-  ms.forEach(m => mv.appendRow([new Date(m.t), p.name, LANES[laneOf(m.x)], m.x, ...STAGE, id, m.mid, m.t]));
+  const ok = addRows(sheet("Judesiai"), ms.map(m => [new Date(m.t), p.name, LANES[laneOf(m.x)], m.x, ...STAGE, id, m.mid, m.t]));
+  if (!ok) return { ok: false, error: "busy" };
   const put = {}; ms.forEach(m => { if (m.mid) put["m" + m.mid] = "1"; });
   cache().putAll(put, HOURS6);
   return { ok: true, saved: ms.length };
