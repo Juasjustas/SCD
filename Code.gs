@@ -82,12 +82,21 @@ function doPost(e) {
   return out({ ok: false, error: "unknown action" });
 }
 
+// Deletes rows, first adding spare empty ones if needed: Google refuses to delete every row
+// below the header.
+function removeRows(sh, start, count) {
+  if (sh.getMaxRows() - count <= sh.getFrozenRows()) sh.insertRowsAfter(sh.getMaxRows(), 200);
+  sh.deleteRows(start, count);
+}
+
 // The only place rows are added. Everything slow happens before this, outside the lock.
 function addRows(sh, values) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(28000)) return false;
   try {
-    sh.getRange(sh.getLastRow() + 1, 1, values.length, values[0].length).setValues(values);
+    const start = sh.getLastRow() + 1, short = start + values.length - 1 - sh.getMaxRows();
+    if (short > 0) sh.insertRowsAfter(sh.getMaxRows(), short + 200);   // grow the tab before it runs out of rows
+    sh.getRange(start, 1, values.length, values[0].length).setValues(values);
     SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
   return true;
@@ -157,7 +166,7 @@ function clearTest() {
     for (let r = v.length - 1; r >= 1; r--) {
       if (String(v[r][col]).indexOf(TEST_PREFIX) !== 0) continue;
       let top = r; while (top - 1 >= 1 && String(v[top - 1][col]).indexOf(TEST_PREFIX) === 0) top--;
-      sh.deleteRows(top + 1, r - top + 1); removed += r - top + 1; r = top;
+      removeRows(sh, top + 1, r - top + 1); removed += r - top + 1; r = top;
     }
   });
   lock.releaseLock();
@@ -174,7 +183,7 @@ function clearAll() {
     ["Judesiai", "Dalyviai"].forEach(name => {
       const sh = sheet(name), last = sh.getLastRow();
       if (name === "Dalyviai" && last > 1) sh.getRange(2, 1, last - 1, 1).getValues().forEach(r => r[0] && ids.push("p" + r[0]));
-      if (last > 1) sh.deleteRows(2, last - 1);
+      if (last > 1) removeRows(sh, 2, last - 1);
     });
     // forget remembered names, so a phone from before rejoins instead of saving moves for nobody
     for (let i = 0; i < ids.length; i += 500) cache().removeAll(ids.slice(i, i + 500));
